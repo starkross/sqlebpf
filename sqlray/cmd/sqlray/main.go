@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"sqlray/internal/protocol"
+	_ "sqlray/internal/protocol/postgres" // registers the postgres parser
+	"sqlray/internal/sink"
 	"sqlray/internal/tracer"
 )
 
@@ -37,8 +40,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	parser, err := protocol.New(protocol.Default)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	opts := tracer.Options{
 		FilterPIDs: pids,
+		Parser:     parser,
+		Sink:       sink.NewText(os.Stdout),
 	}
 	if err := tracer.Run(opts); err != nil {
 		log.Fatal(err)

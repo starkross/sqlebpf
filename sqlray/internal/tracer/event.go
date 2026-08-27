@@ -1,20 +1,17 @@
 package tracer
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
-	"log"
 )
 
+// MaxSQLLen is the payload capacity of a single event. It must match
+// MAX_SQL_LEN in sqlray-ebpf.
 const MaxSQLLen = 512
 
-const (
-	EventQuery = iota
-	EventParse
-	EventBind
-)
-
+// Event is the record the BPF probe writes to the SQL_EVENTS ring buffer. It
+// is protocol-agnostic: EventType is a protocol-local opcode that only the
+// matching protocol.Parser knows how to interpret.
 type Event struct {
 	Pid       uint32
 	Len       uint32
@@ -22,14 +19,9 @@ type Event struct {
 	Buf       [MaxSQLLen]byte
 }
 
+// EventSize is the on-wire size of Event, which must match the layout of
+// struct SqlEvent in sqlray-ebpf.
 const EventSize = 4 + 4 + 4 + MaxSQLLen
-
-type stmtKey struct {
-	pid  uint32
-	stmt string
-}
-
-var queryTemplates = make(map[stmtKey]string)
 
 func DecodeEvent(raw []byte) (*Event, error) {
 	if len(raw) < EventSize {
@@ -44,48 +36,8 @@ func DecodeEvent(raw []byte) (*Event, error) {
 	return event, nil
 }
 
-func HandleEvent(event *Event) {
-	dataLen := min(event.Len, MaxSQLLen)
-	data := event.Buf[:dataLen]
-
-	switch event.EventType {
-	case EventQuery:
-		fmt.Printf("[PID %d] SQL: %s\n", event.Pid, TrimNull(data))
-
-	case EventParse:
-		stmtName, query := ExtractQuery(data)
-		if query != "" {
-			queryTemplates[stmtKey{event.Pid, stmtName}] = query
-		}
-
-	case EventBind:
-		stmtName, params, err := ParseBindMessage(data)
-		if err != nil {
-			log.Printf("[PID %d] bind parse error: %v", event.Pid, err)
-			return
-		}
-		key := stmtKey{event.Pid, stmtName}
-		if tmpl, ok := queryTemplates[key]; ok {
-			fmt.Printf("[PID %d] SQL: %s\n", event.Pid, SubstituteParams(tmpl, params))
-			delete(queryTemplates, key)
-		}
-	}
-}
-
-func ExtractQuery(data []byte) (stmtName, query string) {
-	stmtEnd := bytes.IndexByte(data, 0)
-	if stmtEnd < 0 || stmtEnd+1 >= len(data) {
-		return "", ""
-	}
-	stmtName = string(data[:stmtEnd])
-	queryData := data[stmtEnd+1:]
-	queryEnd := bytes.IndexByte(queryData, 0)
-	if queryEnd <= 0 {
-		return stmtName, ""
-	}
-	return stmtName, string(queryData[:queryEnd])
-}
-
-func TrimNull(data []byte) string {
-	return string(bytes.TrimRight(data, "\x00"))
+// Payload returns the message body carried by the event, bounded by the
+// buffer capacity in case a malformed Len outruns it.
+func (e *Event) Payload() []byte {
+	return e.Buf[:min(e.Len, MaxSQLLen)]
 }

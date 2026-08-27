@@ -10,15 +10,31 @@ import (
 
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
+
+	"sqlray/internal/protocol"
+	"sqlray/internal/sink"
 )
 
 type Options struct {
 	// FilterPIDs limits tracing to these process IDs.
 	// Empty means trace all processes.
 	FilterPIDs []uint32
+
+	// Parser interprets the messages the probe captures. Required.
+	Parser protocol.Parser
+
+	// Sink receives the statements Parser decodes. Required.
+	Sink sink.Sink
 }
 
 func Run(opts Options) error {
+	if opts.Parser == nil {
+		return errors.New("tracer: Options.Parser is required")
+	}
+	if opts.Sink == nil {
+		return errors.New("tracer: Options.Sink is required")
+	}
+
 	stopper := make(chan os.Signal, 1)
 	signal.Notify(stopper, os.Interrupt, syscall.SIGTERM)
 
@@ -39,9 +55,9 @@ func Run(opts Options) error {
 	}
 
 	if len(opts.FilterPIDs) > 0 {
-		fmt.Printf("Tracing SQL queries for PIDs %v... Ctrl+C to stop\n", opts.FilterPIDs)
+		fmt.Printf("Tracing %s queries for PIDs %v... Ctrl+C to stop\n", opts.Parser.Name(), opts.FilterPIDs)
 	} else {
-		fmt.Println("Tracing SQL queries (all processes)... Ctrl+C to stop")
+		fmt.Printf("Tracing %s queries (all processes)... Ctrl+C to stop\n", opts.Parser.Name())
 	}
 
 	go func() {
@@ -49,7 +65,7 @@ func Run(opts Options) error {
 		rd.Close()
 	}()
 
-	readEvents(rd)
+	readEvents(rd, opts.Parser, opts.Sink)
 	return nil
 }
 
@@ -87,7 +103,7 @@ func RemovePID(objs *BPFObjects, pid uint32) error {
 	return objs.TargetPids.Delete(pid)
 }
 
-func readEvents(rd *ringbuf.Reader) {
+func readEvents(rd *ringbuf.Reader, parser protocol.Parser, out sink.Sink) {
 	var rec ringbuf.Record
 	for {
 		if err := rd.ReadInto(&rec); err != nil {
@@ -105,6 +121,8 @@ func readEvents(rd *ringbuf.Reader) {
 			continue
 		}
 
-		HandleEvent(event)
+		if err := parser.OnMessage(event.Pid, event.EventType, event.Payload(), out); err != nil {
+			log.Printf("[PID %d] %s: %v", event.Pid, parser.Name(), err)
+		}
 	}
 }

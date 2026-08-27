@@ -1,4 +1,4 @@
-package tracer
+package postgres
 
 import (
 	"bytes"
