@@ -12,6 +12,7 @@ import (
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
 
+	"sqlray/internal/protocol/postgres"
 	"sqlray/internal/tracer"
 )
 
@@ -110,8 +111,8 @@ func TestBPFSimpleQuery(t *testing.T) {
 	msg := buildSimpleQuery("SELECT 1")
 	f.sendAndReceive(t, msg)
 
-	event := f.waitForEvent(t, tracer.EventQuery, 2*time.Second)
-	sql := tracer.TrimNull(event.Buf[:event.Len])
+	event := f.waitForEvent(t, postgres.OpQuery, 2*time.Second)
+	sql := postgres.TrimNull(event.Payload())
 	if sql != "SELECT 1" {
 		t.Errorf("SQL = %q, want %q", sql, "SELECT 1")
 	}
@@ -128,14 +129,14 @@ func TestBPFBatchedMessages(t *testing.T) {
 
 	f.sendAndReceive(t, batch)
 
-	parseEvent := f.waitForEvent(t, tracer.EventParse, 2*time.Second)
-	_, query := tracer.ExtractQuery(parseEvent.Buf[:parseEvent.Len])
+	parseEvent := f.waitForEvent(t, postgres.OpParse, 2*time.Second)
+	_, query := postgres.ExtractQuery(parseEvent.Payload())
 	if query != "SELECT $1" {
 		t.Errorf("Parse query = %q, want %q", query, "SELECT $1")
 	}
 
-	bindEvent := f.waitForEvent(t, tracer.EventBind, 2*time.Second)
-	params, err := tracer.ParseBindParams(bindEvent.Buf[:bindEvent.Len])
+	bindEvent := f.waitForEvent(t, postgres.OpBind, 2*time.Second)
+	params, err := postgres.ParseBindParams(bindEvent.Payload())
 	if err != nil {
 		t.Fatalf("parsing bind params: %v", err)
 	}
@@ -154,8 +155,8 @@ func TestBPFNamedPreparedStatement(t *testing.T) {
 
 	f.sendAndReceive(t, batch)
 
-	parseEvent := f.waitForEvent(t, tracer.EventParse, 2*time.Second)
-	_, query := tracer.ExtractQuery(parseEvent.Buf[:parseEvent.Len])
+	parseEvent := f.waitForEvent(t, postgres.OpParse, 2*time.Second)
+	_, query := postgres.ExtractQuery(parseEvent.Payload())
 	if query != "SELECT $1, $2" {
 		t.Errorf("Parse query = %q, want %q", query, "SELECT $1, $2")
 	}

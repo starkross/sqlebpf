@@ -13,6 +13,7 @@ import (
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/jackc/pgx/v5"
 
+	"sqlray/internal/protocol/postgres"
 	"sqlray/internal/tracer"
 )
 
@@ -116,8 +117,8 @@ func TestE2ESimpleProtocol(t *testing.T) {
 		t.Fatalf("query: %v", err)
 	}
 
-	event := f.waitForEvent(t, tracer.EventQuery, 3*time.Second)
-	sql := tracer.TrimNull(event.Buf[:event.Len])
+	event := f.waitForEvent(t, postgres.OpQuery, 3*time.Second)
+	sql := postgres.TrimNull(event.Payload())
 	if sql != "SELECT  '42' ::int" {
 		t.Errorf("captured SQL = %q, want %q", sql, "SELECT  '42' ::int")
 	}
@@ -134,13 +135,13 @@ func TestE2EExtendedQuery(t *testing.T) {
 		t.Fatalf("query: %v", err)
 	}
 
-	parseEvent := f.waitForEvent(t, tracer.EventParse, 3*time.Second)
-	_, query := tracer.ExtractQuery(parseEvent.Buf[:parseEvent.Len])
+	parseEvent := f.waitForEvent(t, postgres.OpParse, 3*time.Second)
+	_, query := postgres.ExtractQuery(parseEvent.Payload())
 	if query != "SELECT $1::int" {
 		t.Errorf("captured query = %q, want %q", query, "SELECT $1::int")
 	}
 
-	bindEvent := f.waitForEvent(t, tracer.EventBind, 3*time.Second)
+	bindEvent := f.waitForEvent(t, postgres.OpBind, 3*time.Second)
 	if bindEvent == nil {
 		t.Fatal("expected bind event")
 	}
@@ -157,14 +158,14 @@ func TestE2ETextParams(t *testing.T) {
 		t.Fatalf("query: %v", err)
 	}
 
-	parseEvent := f.waitForEvent(t, tracer.EventParse, 3*time.Second)
-	_, query := tracer.ExtractQuery(parseEvent.Buf[:parseEvent.Len])
+	parseEvent := f.waitForEvent(t, postgres.OpParse, 3*time.Second)
+	_, query := postgres.ExtractQuery(parseEvent.Payload())
 	if query != "SELECT $1::text" {
 		t.Errorf("captured query = %q, want %q", query, "SELECT $1::text")
 	}
 
-	bindEvent := f.waitForEvent(t, tracer.EventBind, 3*time.Second)
-	params, err := tracer.ParseBindParams(bindEvent.Buf[:bindEvent.Len])
+	bindEvent := f.waitForEvent(t, postgres.OpBind, 3*time.Second)
+	params, err := postgres.ParseBindParams(bindEvent.Payload())
 	if err != nil {
 		t.Fatalf("parsing bind params: %v", err)
 	}
@@ -184,8 +185,8 @@ func TestE2ECreateInsertSelect(t *testing.T) {
 	}
 	defer f.conn.Exec(ctx, "DROP TABLE IF EXISTS e2e_test", pgx.QueryExecModeSimpleProtocol)
 
-	event := f.waitForEvent(t, tracer.EventQuery, 3*time.Second)
-	sql := tracer.TrimNull(event.Buf[:event.Len])
+	event := f.waitForEvent(t, postgres.OpQuery, 3*time.Second)
+	sql := postgres.TrimNull(event.Payload())
 	if sql != "CREATE TABLE IF NOT EXISTS e2e_test (id int, name text)" {
 		t.Errorf("captured CREATE = %q", sql)
 	}
@@ -197,8 +198,8 @@ func TestE2ECreateInsertSelect(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	insertEvent := f.waitForEvent(t, tracer.EventQuery, 3*time.Second)
-	insertSQL := tracer.TrimNull(insertEvent.Buf[:insertEvent.Len])
+	insertEvent := f.waitForEvent(t, postgres.OpQuery, 3*time.Second)
+	insertSQL := postgres.TrimNull(insertEvent.Payload())
 	if insertSQL != "INSERT INTO e2e_test (id, name) VALUES ( '1' ,  'world' )" {
 		t.Errorf("captured INSERT = %q", insertSQL)
 	}
